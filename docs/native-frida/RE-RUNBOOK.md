@@ -17,9 +17,13 @@ With the LiveContainer build that has the **`LC_LAUNCH_BUNDLE` env hook**, the w
 flow below is a single command — no manual tapping, no manual attach:
 
 ```bash
-docs/native-frida/lc-frida com.kohls.mcommerce.iphone.app          # REPL
-docs/native-frida/lc-frida com.kohls.mcommerce.iphone.app -l hook.js
+tools/lc-frida com.kohls.mcommerce.iphone.app          # REPL, fullscreen
+tools/lc-frida com.kohls.mcommerce.iphone.app -l hook.js
+tools/lc-frida com.kohls.mcommerce.iphone.app --windowed   # not maximized
 ```
+
+`tools/lc-frida` is a self-contained single file (`pip install pymobiledevice3
+frida-tools`; see `tools/README.md` to put it on your `PATH`).
 
 It reads the current RSD tunnel, starts the page-plan handler (attach-at-birth),
 `dvt launch`es LiveContainer with `--env LC_LAUNCH_BUNDLE=<app> LC_LAUNCH_MULTITASK=1`

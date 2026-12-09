@@ -26,7 +26,11 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    // "...Once" is a one-shot set by the LC_LAUNCH_MAXIMIZED env hook (lc-frida),
+    // consumed here so it doesn't change the user's normal launch preference.
+    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"]
+                || [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximizedOnce"];
+    [NSUserDefaults.lcUserDefaults removeObjectForKey:@"LCLaunchMultitaskMaximizedOnce"];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
