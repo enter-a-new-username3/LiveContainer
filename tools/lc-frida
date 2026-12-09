@@ -20,9 +20,13 @@ Requirements:
     on_load: resume) in its LiveContainer tweak folder, tweaks signed.
   - Developer Mode on, device paired.
 
+Flags mirror the `frida` CLI where it makes sense: -f spawns the guest, -l loads a
+script (repeatable), -D picks the device, -U/-H/-q/-o behave like frida.
+
 Examples:
-  lc-frida com.kohls.mcommerce.iphone.app
-  lc-frida com.kohls.mcommerce.iphone.app -l hook.js
+  lc-frida -f com.kohls.mcommerce.iphone.app
+  lc-frida -f com.kohls.mcommerce.iphone.app -l hook.js
+  lc-frida -f com.kohls.mcommerce.iphone.app -l a.js -l b.js -q
   lc-frida com.kohls.mcommerce.iphone.app --windowed --container <folder>
 
 Env overrides: FRIDA_BIN, PMD3_BIN, TUNNELD_URL (default http://127.0.0.1:49151/),
@@ -230,18 +234,36 @@ def find_lc_bundle(rsd_addr, rsd_port):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="lc-frida", description="Launch a LiveContainer guest with Frida and attach.")
-    ap.add_argument("guest", help="guest bundle folder name (relativeBundlePath), e.g. com.kohls.mcommerce.iphone.app")
-    ap.add_argument("-l", "--load", help="frida script to load")
+    ap = argparse.ArgumentParser(
+        prog="lc-frida",
+        description="Launch a LiveContainer guest with Frida and attach (frida-like flags).")
+    # frida-style flags
+    ap.add_argument("-f", "--file", dest="file", metavar="TARGET",
+                    help="guest to spawn: its bundle folder name, e.g. com.kohls.mcommerce.iphone.app")
+    ap.add_argument("target", nargs="?", help="same as -f (positional alias)")
+    ap.add_argument("-l", "--load", action="append", default=[], metavar="SCRIPT",
+                    help="frida script to load (repeatable)")
+    ap.add_argument("-D", "--device", "--udid", dest="device", metavar="ID",
+                    help="device udid (default: first in tunneld)")
+    ap.add_argument("-U", "--usb", action="store_true", help="use USB device (default; accepted for frida parity)")
+    ap.add_argument("-H", "--host", default=f"127.0.0.1:{GADGET_PORT}", metavar="HOST",
+                    help="frida gadget host:port to connect to (default 127.0.0.1:27042)")
+    ap.add_argument("-q", "--quiet", action="store_true", help="frida quiet/script mode")
+    ap.add_argument("-o", "--output", metavar="LOGFILE", help="frida output log file")
+    # lc-frida extras
     ap.add_argument("--container", help="container-folder-name")
-    ap.add_argument("--udid", help="device udid (default: first in tunneld)")
     ap.add_argument("--lc-bundle", help="LiveContainer bundle id (default: autodetect)")
     ap.add_argument("--windowed", action="store_true", help="don't launch the guest maximized")
     ap.add_argument("--no-frida", action="store_true", help="launch + attach only, don't start frida")
     args = ap.parse_args()
 
-    ensure_tunneld(args.udid)
-    udid, rsd_addr, rsd_port = get_tunnel(args.udid)
+    guest = args.file or args.target
+    if not guest:
+        ap.error("no guest given; pass it with -f <bundle-folder> (or positionally)")
+    args.guest = guest
+
+    ensure_tunneld(args.device)
+    udid, rsd_addr, rsd_port = get_tunnel(args.device)
     print(f"[lc-frida] device {udid}  rsd {rsd_addr} {rsd_port}")
     lc_bundle = args.lc_bundle or find_lc_bundle(rsd_addr, rsd_port)
     print(f"[lc-frida] LiveContainer: {lc_bundle}")
@@ -284,9 +306,13 @@ def main():
 
         # 4) frida
         time.sleep(1.5)  # let the gadget finish load-time blessing
-        fcmd = [frida_bin(), "-H", f"127.0.0.1:{GADGET_PORT}", "-n", "Gadget"]
-        if args.load:
-            fcmd += ["-l", args.load]
+        fcmd = [frida_bin(), "-H", args.host, "-n", "Gadget"]
+        for script in args.load:
+            fcmd += ["-l", script]
+        if args.quiet:
+            fcmd.append("-q")
+        if args.output:
+            fcmd += ["-o", args.output]
         print("[lc-frida] connecting:", " ".join(fcmd))
         subprocess.run(fcmd)
     finally:

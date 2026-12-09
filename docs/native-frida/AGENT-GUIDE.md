@@ -22,9 +22,13 @@ drive it. Keep it loaded while you work.
 
 ## Start a session
 
+Flags mirror the `frida` CLI: `-f` spawns the guest, `-l` loads a script
+(repeatable), `-D` picks the device, `-U/-H/-q/-o` behave like frida.
+
 ```bash
-lc-frida <guest-bundle-folder>              # opens a frida REPL attached to the guest
-lc-frida <guest-bundle-folder> -l hook.js   # auto-loads your script and stays attached
+lc-frida -f <guest-bundle-folder>              # frida REPL attached to the guest
+lc-frida -f <guest-bundle-folder> -l hook.js   # auto-load script, stay attached
+lc-frida -f <guest> -l a.js -l b.js -q         # multiple scripts, quiet
 ```
 
 `<guest-bundle-folder>` is the app's folder name in LiveContainer, e.g.
