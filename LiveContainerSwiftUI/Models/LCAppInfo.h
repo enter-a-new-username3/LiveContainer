@@ -33,7 +33,6 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property bool dontLoadTweakLoader;
 @property bool dontInjectTweakLoader;
 @property bool resetDataOnLaunch;
-@property bool enableFridaDebugger;
 @property LCOrientationLock orientationLock;
 @property MultitaskSpecified multitaskSpecified;
 @property bool fixFilePickerNew;

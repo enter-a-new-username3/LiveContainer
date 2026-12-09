@@ -148,16 +148,6 @@ struct LCAppSettingsView: View {
                 }
             }
 
-            Section {
-                Toggle(isOn: $model.uiEnableFridaDebugger) {
-                    Text("Frida Interceptor support (iOS 26)".loc)
-                }
-            } header: {
-                Text("Reverse engineering".loc)
-            } footer: {
-                Text("Services FridaGadget's page-plan (brk #0x539) in-process so Interceptor / Memory.patchCode work under iOS 26 TXM — no external debugger or extra sideload. Drop FridaGadget.dylib + FridaGadget.config (code_signing: optional, on_load: resume) in the app's Tweaks folder.".loc)
-            }
-
 
             Section {
                 Toggle(isOn: $model.uiHelperProcessesSupport) {

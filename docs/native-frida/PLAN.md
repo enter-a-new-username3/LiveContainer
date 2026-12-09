@@ -39,30 +39,27 @@ process** and the host LC is the debugger. That split is the whole point.
 abstract `LCGdbTransport` (blocking `sendPacket:`). Direct port of the validated
 `handler_rsd.py`. Unused until the transport (B) is wired.
 
-### B. IMPLEMENTED — in-process servicing (no debugserver, no idevice)
-The external/debugserver design below was superseded. LiveContainer already runs
-its own in-process `EXC_BREAKPOINT` handler (`catch_mach_exception_raise_state`
-in `Tweaks/Dyld.m`, on a `mach_msg_server` thread) and already stamps bytes into
-executable pages in-process via `builtin_vm_protect(... VM_PROT_COPY)` then
-`PROT_EXEC` (the "jitless" hook path — proven on iOS 26.2). frida's `brk #0x539`
-is an `EXC_BREAKPOINT`, so the page-plan is serviced right there:
+### B. In-process servicing — ATTEMPTED AND DISPROVEN (removed)
+An in-process attempt (commit 03e15c6) was built and tested on-device, and it
+**crashes**: `EXC_BAD_ACCESS / KERN_PROTECTION_FAILURE`, termination namespace
+CODESIGNING "Invalid Page", faulting in the `memcpy` inside the page-plan
+servicer. `builtin_vm_protect` returned success but the store still faulted —
+**TXM blocks in-process writes to frida's code pages.**
 
-- `LCEnableFridaPagePlanHandler()` (Dyld.m): installs a persistent **task-level**
-  `EXC_MASK_BREAKPOINT` handler (frida fires on its own threads for the whole
-  process lifetime, unlike the scoped per-thread jitless swaps).
-- `catch_mach_exception_raise_state`: detects `brk #0x539` with x1==x2==1337,
-  reads action/len/ptr from x3/x4/x5, `serviceFridaPagePlan()` stamps each page
-  boundary with `builtin_vm_protect`, sets x0=0x1337, advances pc+4.
-- `LCBootstrap.m`: calls the enabler before any tweak/app load when the per-app
-  `enableFridaDebugger` flag is set. Per-app UI toggle added (settings view).
+frida's own source confirms why (scratchpad/pageplan/gummemory-darwin.c
+`_gum_darwin_bless_code_pages`, debugger-mappings.vala `handle_page_plan`): the
+page plan writes each page's *own current bytes back to itself*. The content is
+irrelevant — the point is that a **debugger's write through the kernel debug path,
+to a `CS_DEBUGGED` target, "blesses" the page as CS-validated executable**. A
+single process cannot bless its own pages (it can't even make them writable, and
+a self-write wouldn't bless). **Conclusion: single-process in-app Frida on TXM is
+impossible.** The in-process code + per-app toggle were reverted (commit removing
+`LCEnableFridaPagePlanHandler` / `serviceFridaPagePlan` / `enableFridaDebugger`).
 
-No separate helper PID, no RSD/RemoteXPC, no debugserver, no vendored idevice.
-To test: enable the toggle, drop FridaGadget.dylib + .config
-(`code_signing: optional`, `on_load: resume`) in the app's Tweaks folder, sign
-tweaks, launch. The gdb-transport `LCPagePlanServer` is kept as a reference port
-of the same protocol.
+Working alternative today: the **host route** — a computer services the page plans
+over `debugserver`. Proven and documented in `RE-RUNBOOK.md` (+ `handler_rsd.py`).
 
-### B(old). debugserver transport — THE HEAVY LIFT (superseded)
+### B(future). On-device debugserver transport — THE HEAVY LIFT (not built)
 Need a lockdown + RemoteServiceDiscovery + debugproxy (gdb-remote) client inside
 LC, reaching the device's debugserver over **LocalDevVPN** (loopback, the same
 the SideStore half + StikDebug use) with the user's **pairing file**. On iOS 17+

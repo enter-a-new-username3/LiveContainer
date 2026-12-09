@@ -664,12 +664,6 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakLoaderLoaded = true;
     }
 
-    // Enable in-process Frida page-plan servicing BEFORE any tweak/app load, so
-    // the handler is live when FridaGadget fires its load-time brk #0x539.
-    if([guestAppInfo[@"enableFridaDebugger"] boolValue]) {
-        LCEnableFridaPagePlanHandler();
-    }
-
     // Preload executable to bypass RT_NOLOAD
     appMainImageIndex = _dyld_image_count();
     __block void *appHandle = 0;

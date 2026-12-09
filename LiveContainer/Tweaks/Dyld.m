@@ -47,17 +47,6 @@ uint32_t (*orig_dyld_get_program_sdk_version)(void* dyldPtr);
 mach_port_t excPort;
 void *exception_handler(void *unused);
 
-// --- Frida (iOS 26 / TXM) in-process page-plan servicing ---
-// frida-gum 17.9.7+ makes code pages executable under TXM by firing brk #0x539
-// (1337) with a "page plan": x0=0, x1=1337, x2=1337, x3=action, x4=plan_len,
-// x5=plan_ptr. A debugger must advance pc+4, and for a PAGE_PLAN stamp bytes at
-// each page boundary and set x0=0x1337 (handshake) before resuming. Normally a
-// separate debugserver does this; here LiveContainer services it in-process via
-// its own EXC_BREAKPOINT handler, reusing builtin_vm_protect (the jitless code
-// patch path) to write the guarded pages. No external debugger / idevice / RSD.
-static const uint64_t kFridaPageSize = 16384; // iOS arm64 vm page size
-static bool fridaPagePlanEnabled = false;
-
 static void ensureBreakpointExceptionHandler(void) {
     if (excPort) return;
 
@@ -707,59 +696,6 @@ void bypass_os_variant_has_internal_content(void (^block)(void)) {
 #endif
 }
 
-// Replay one frida page plan in our own address space. Plan layout:
-//   u32 n_blocks; then per block: u64 start, u32 n_pages, n_pages bytes
-//   (byte j belongs to page j; written at start + j*pageSize + pageSize-1, two
-//   bytes at a time so each write straddles a page boundary, matching the gdb
-//   `M<addr>,2` writes the external debugger made). Port of the validated
-//   LCPagePlanServer / handler_rsd.py loop, using direct memory writes.
-static void serviceFridaPagePlan(uint64_t len, uint64_t planPtr) {
-    if (!planPtr || len < 4) return;
-    const uint8_t *b = (const uint8_t *)planPtr;
-    uint64_t off = 0;
-    uint32_t nBlocks = b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
-    off = 4;
-    for (uint32_t blk = 0; blk < nBlocks; blk++) {
-        if (off + 12 > len) return;
-        uint64_t start = 0;
-        for (int k = 7; k >= 0; k--) start = (start << 8) | b[off + k];
-        off += 8;
-        uint32_t count = b[off] | ((uint32_t)b[off+1] << 8) | ((uint32_t)b[off+2] << 16) | ((uint32_t)b[off+3] << 24);
-        off += 4;
-        for (uint32_t j = 0; j < count; j += 2) {
-            if (off >= len) return;
-            uint64_t dst = start + (uint64_t)j * kFridaPageSize + kFridaPageSize - 1;
-            uint32_t wc = (count - j >= 2) ? 2 : 1;
-            if (off + wc > len) wc = (uint32_t)(len - off);
-            uint8_t bytes[2];
-            for (uint32_t w = 0; w < wc; w++) bytes[w] = b[off++];
-            // wc bytes at a page boundary touch two pages; vm_protect rounds to
-            // page granularity, covering both. RW to stamp, back to RX.
-            if (builtin_vm_protect(mach_task_self(), (mach_vm_address_t)dst, wc, false, PROT_READ | PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
-                NSLog(@"[LC] Frida page-plan: vm_protect RW failed @0x%llx", dst);
-                continue;
-            }
-            memcpy((void *)dst, bytes, wc);
-            builtin_vm_protect(mach_task_self(), (mach_vm_address_t)dst, wc, false, PROT_READ | PROT_EXEC);
-        }
-    }
-}
-
-void LCEnableFridaPagePlanHandler(void) {
-    if (fridaPagePlanEnabled) return;
-    ensureBreakpointExceptionHandler();
-    // Persistent, task-level handler: frida fires brk #0x539 on its own threads
-    // throughout the process lifetime (every Interceptor.attach posts a plan),
-    // so unlike the scoped per-thread jitless swaps this must cover the whole task.
-    kern_return_t kr = task_set_exception_ports(mach_task_self(), EXC_MASK_BREAKPOINT, excPort, EXCEPTION_STATE | MACH_EXCEPTION_CODES, ARM_THREAD_STATE64);
-    if (kr != KERN_SUCCESS) {
-        NSLog(@"[LC] Frida page-plan: task_set_exception_ports failed: %d", kr);
-        return;
-    }
-    fridaPagePlanEnabled = true;
-    NSLog(@"[LC] Frida page-plan handler enabled (in-process, iOS 26 TXM)");
-}
-
 kern_return_t catch_mach_exception_raise_state( mach_port_t exception_port, exception_type_t exception, const mach_exception_data_t code, mach_msg_type_number_t codeCnt, int *flavor, const thread_state_t old_state, mach_msg_type_number_t old_stateCnt, thread_state_t new_state, mach_msg_type_number_t *new_stateCnt) {
     arm_thread_state64_t *old = (arm_thread_state64_t *)old_state;
     arm_thread_state64_t *new = (arm_thread_state64_t *)new_state;
@@ -780,22 +716,6 @@ kern_return_t catch_mach_exception_raise_state( mach_port_t exception_port, exce
         *(uint8_t *)(((void *)old->__x[8]) + 0xa0) = 0;
         arm_thread_state64_set_pc_presigned_fptr(*new, arm_thread_state64_get_lr_fptr(*old) ?: (void *)arm_thread_state64_get_lr(*old));
         return KERN_SUCCESS;
-    }
-    if (fridaPagePlanEnabled) {
-        uint32_t instr = *(uint32_t *)pc;
-        // BRK #imm16: 0xD4200000 | (imm16 << 5); imm 0x539 == frida's 1337
-        if ((instr & 0xFFE0001F) == 0xD4200000 && ((instr >> 5) & 0xFFFF) == 0x539
-            && old->__x[1] == 1337 && old->__x[2] == 1337) {
-            *new = *old;
-            *new_stateCnt = old_stateCnt;
-            uint64_t action = old->__x[3]; // 1=RESUME 2=DETACH 3=PAGE_PLAN
-            if (action == 3) {
-                serviceFridaPagePlan(old->__x[4], old->__x[5]);
-                new->__x[0] = 0x1337; // success handshake
-            }
-            arm_thread_state64_set_pc_fptr(*new, (void *)(pc + 4));
-            return KERN_SUCCESS;
-        }
     }
     NSLog(@"[DyldLVBypass] Unknown breakpoint at pc: %p", (void*)pc);
     return KERN_FAILURE;
