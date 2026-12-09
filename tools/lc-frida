@@ -296,6 +296,14 @@ async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
     g = await connect_handler(rsd_addr, rsd_port)
 
     def launch():
+        # Kill any prior LiveContainer AND its LiveProcess extension first. dvt
+        # --kill-existing only kills the LiveContainer bundle; a lingering
+        # LiveProcess extension makes the next guest render black. Killing both
+        # (extension first) gives a clean launch every run.
+        for proc in ("LiveProcess", "LiveContainer"):
+            subprocess.run([*pmd3(), "developer", "dvt", "pkill", proc, "--rsd", rsd_addr, str(rsd_port)],
+                           capture_output=True)
+        time.sleep(1.5)
         print(f"[lc-frida] launching guest {args.guest} ...")
         launch_env = [f"LC_LAUNCH_BUNDLE={args.guest}", "LC_LAUNCH_MULTITASK=1",
                       f"LC_LAUNCH_MAXIMIZED={'1' if args.fullscreen else '0'}"]
