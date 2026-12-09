@@ -10,7 +10,7 @@ page. This tool is that debugger. It:
   1. starts `pymobiledevice3 remote tunneld` if it isn't already running (sudo),
   2. services frida's page plans over debugserver (attach-at-birth),
   3. tells LiveContainer to launch the guest into a multitask LiveProcess extension
-     (via the LC_LAUNCH_BUNDLE env hook) — fullscreen by default,
+     (via the LC_LAUNCH_BUNDLE env hook), in a floating window,
   4. forwards the gadget port and drops you into the frida REPL (or runs a script).
 
 Requirements:
@@ -27,7 +27,7 @@ Examples:
   lc-frida -f com.kohls.mcommerce.iphone.app
   lc-frida -f com.kohls.mcommerce.iphone.app -l hook.js
   lc-frida -f com.kohls.mcommerce.iphone.app -l a.js -l b.js -q
-  lc-frida com.kohls.mcommerce.iphone.app --windowed --container <folder>
+  lc-frida com.kohls.mcommerce.iphone.app --container <folder>
 
 Env overrides: FRIDA_BIN, PMD3_BIN, TUNNELD_URL (default http://127.0.0.1:49151/),
 LC_BUNDLE (LiveContainer bundle id, else autodetected).
@@ -269,7 +269,8 @@ def main():
     # lc-frida extras
     ap.add_argument("--container", help="container-folder-name")
     ap.add_argument("--lc-bundle", help="LiveContainer bundle id (default: autodetect)")
-    ap.add_argument("--windowed", action="store_true", help="don't launch the guest maximized")
+    ap.add_argument("--fullscreen", "--maximized", action="store_true",
+                    help="launch the guest maximized (note: LC maximize-at-launch currently renders black)")
     ap.add_argument("--no-frida", action="store_true", help="launch + attach only, don't start frida")
     args = ap.parse_args()
 
@@ -297,7 +298,7 @@ async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
     def launch():
         print(f"[lc-frida] launching guest {args.guest} ...")
         launch_env = [f"LC_LAUNCH_BUNDLE={args.guest}", "LC_LAUNCH_MULTITASK=1",
-                      f"LC_LAUNCH_MAXIMIZED={'0' if args.windowed else '1'}"]
+                      f"LC_LAUNCH_MAXIMIZED={'1' if args.fullscreen else '0'}"]
         if args.container:
             launch_env.append(f"LC_LAUNCH_CONTAINER={args.container}")
         cmd = [*pmd3(), "developer", "dvt", "launch", "--rsd", rsd_addr, str(rsd_port)]

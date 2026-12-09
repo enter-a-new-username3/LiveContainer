@@ -27,17 +27,17 @@ lc-frida -f <guest> -l hook.js            # load a script (-l repeatable)
 lc-frida -f <guest> -l a.js -l b.js -q    # multiple scripts, quiet mode
 lc-frida -f <guest> -D <udid>             # pick device (also -U, -H, -o like frida)
 lc-frida <guest>                          # positional alias for -f
-lc-frida -f <guest> --windowed            # don't launch maximized
+lc-frida -f <guest> --fullscreen          # maximized (buggy: renders black at launch)
 lc-frida -f <guest> --no-frida            # launch + attach only
 ```
 
 frida-parity flags: `-f/--file` (spawn), `-l/--load` (repeatable), `-D/--device`,
 `-U/--usb` (default, accepted), `-H/--host` (default `127.0.0.1:27042`), `-q/--quiet`,
-`-o/--output`. Extras: `--container`, `--lc-bundle`, `--windowed`, `--no-frida`.
+`-o/--output`. Extras: `--container`, `--lc-bundle`, `--fullscreen`, `--no-frida`.
 
 It starts `remote tunneld` if needed (sudo, once), services frida's page plans
 over debugserver (attach-at-birth), tells LiveContainer to launch the guest into a
-fullscreen multitask `LiveProcess` extension, forwards `:27042`, and drops you into
+floating multitask `LiveProcess` extension, forwards `:27042`, and drops you into
 the frida REPL. Ctrl-C tears it down.
 
 ## Requirements
