@@ -32,7 +32,7 @@ Examples:
 Env overrides: FRIDA_BIN, PMD3_BIN, TUNNELD_URL (default http://127.0.0.1:49151/),
 LC_BUNDLE (LiveContainer bundle id, else autodetected).
 """
-import argparse, asyncio, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.request
+import argparse, asyncio, json, os, re, shutil, subprocess, sys, time, urllib.request
 
 TUNNELD_URL = os.environ.get("TUNNELD_URL", "http://127.0.0.1:49151/")
 GADGET_PORT = 27042
@@ -122,25 +122,44 @@ async def _handle_plan(g, addr, size, log):
     return True
 
 
-async def _handler(host, port, ready, log):
+def _hlog(m):
+    print(f"  [handler] {m}", flush=True)
+
+
+async def connect_handler(host, port):
+    """Connect debugserver and issue vAttachWait; returns the AGDB once attached."""
     from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
     rsd = RemoteServiceDiscoveryService((host, port))
     await rsd.connect()
-    log(f"RSD connected ({rsd.product_version})")
+    _hlog(f"RSD connected ({rsd.product_version})")
     g = _AGDB(await rsd.start_lockdown_developer_service(DEBUGPROXY))
     await g.start_noack()
-    log("waiting for LiveProcess (attach-at-birth)...")
-    ready.set()
-    r = await g.send("vAttachWait;" + "LiveProcess".encode().hex())
+    return g
+
+
+async def attach_at_birth(g, launch):
+    """Issue vAttachWait, run `launch` (which spawns the guest), return stop reply."""
+    _hlog("waiting for LiveProcess (attach-at-birth)...")
+    attach = asyncio.create_task(g.send("vAttachWait;" + "LiveProcess".encode().hex()))
+    await asyncio.sleep(0.3)           # ensure vAttachWait is on the wire
+    await asyncio.get_event_loop().run_in_executor(None, launch)
+    r = await attach
     if not r.startswith("T"):
-        log(f"attach failed: {r}"); return
-    log("attached")
+        die(f"attach failed: {r}")
+    _hlog("attached")
+    return r
+
+
+async def service_loop(g, stop):
+    """Service frida page plans until `stop` is set (then leave the guest stopped)."""
     plans = 0
     while True:
-        stop = await g.send("c")
-        if not stop.startswith("T"):
-            log(f"stopped/exited: {stop}"); break
-        m = re.search(r"thread:([0-9a-f]+);", stop)
+        rep = await g.send("c")
+        if stop.is_set():
+            return
+        if not rep.startswith("T"):
+            _hlog(f"stopped/exited: {rep}"); return
+        m = re.search(r"thread:([0-9a-f]+);", rep)
         tid = m.group(1) if m else None
         if not tid:
             continue
@@ -148,8 +167,7 @@ async def _handler(host, port, ready, log):
         pc = _le(await g.send("p20"))
         iu = int.from_bytes(bytes.fromhex(await g.send(f"m{pc:x},4")), "little")
         if (iu & BRK_MASK) != BRK_BASE:
-            sig = stop[1:3]
-            await g.send(f"vCont;C{sig}:{tid}"); continue
+            await g.send(f"vCont;C{rep[1:3]}:{tid}"); continue
         if ((iu >> 5) & 0xFFFF) != FRIDA_BRK_IMM:
             await g.send(f"P20={_le16(pc + 4)};thread:{tid};"); continue
         x1 = _le(await g.send("p1")); x2 = _le(await g.send("p2")); x3 = _le(await g.send("p3"))
@@ -158,24 +176,22 @@ async def _handler(host, port, ready, log):
         await g.send(f"P20={_le16(pc + 4)};thread:{tid};")
         if x3 == 3:
             size = _le(await g.send("p4")); addr = _le(await g.send("p5"))
-            ok = await _handle_plan(g, addr, size, log)
+            ok = await _handle_plan(g, addr, size, _hlog)
             await g.send(f"P0={_le16(0x1337)};thread:{tid};")
             plans += 1
-            log(f"plan #{plans} {'ok' if ok else 'FAILED'}")
+            _hlog(f"plan #{plans} {'ok' if ok else 'FAILED'}")
 
 
-def start_handler(host, port):
-    ready = threading.Event()
-    def log(m): print(f"  [handler] {m}", flush=True)
-    def run():
-        try:
-            asyncio.run(_handler(host, port, ready, log))
-        except Exception as e:
-            log(f"ended: {e}")
-            ready.set()
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    return t, ready
+async def kill_guest(g, service, stop):
+    """Interrupt the running guest and kill it, so nothing lingers for the next run."""
+    stop.set()
+    try:
+        await g.svc.sendall(b"\x03")                    # interrupt the in-flight `c`
+        await asyncio.wait_for(service, timeout=5)      # loop returns at the stop
+        await asyncio.wait_for(g.send("k"), timeout=5)  # kill the guest process
+        _hlog("guest terminated (clean exit)")
+    except Exception as e:
+        _hlog(f"clean-kill failed ({e}); guest may linger — force-quit LiveContainer if next launch is black")
 
 
 # ---------- tunnel / launch orchestration ----------
@@ -268,20 +284,17 @@ def main():
     lc_bundle = args.lc_bundle or find_lc_bundle(rsd_addr, rsd_port)
     print(f"[lc-frida] LiveContainer: {lc_bundle}")
 
-    fwd = None
-    def cleanup(*_):
-        if fwd and fwd.poll() is None:
-            fwd.terminate()
-    signal.signal(signal.SIGINT, lambda *_: (cleanup(), sys.exit(130)))
-
-    # 1) handler, attach-at-birth; wait until it's parked at vAttachWait
-    print("[lc-frida] starting page-plan handler...")
-    hthread, ready = start_handler(rsd_addr, rsd_port)
-    if not ready.wait(timeout=30) or not hthread.is_alive():
-        die("handler failed to become ready (see output above)")
-
     try:
-        # 2) env-launch the guest into multitask via LiveContainer
+        asyncio.run(run_session(args, udid, rsd_addr, rsd_port, lc_bundle))
+    except KeyboardInterrupt:
+        pass
+
+
+async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
+    print("[lc-frida] starting page-plan handler...")
+    g = await connect_handler(rsd_addr, rsd_port)
+
+    def launch():
         print(f"[lc-frida] launching guest {args.guest} ...")
         launch_env = [f"LC_LAUNCH_BUNDLE={args.guest}", "LC_LAUNCH_MULTITASK=1",
                       f"LC_LAUNCH_MAXIMIZED={'0' if args.windowed else '1'}"]
@@ -294,18 +307,20 @@ def main():
         if subprocess.run(cmd).returncode != 0:
             die("dvt launch failed")
 
-        # 3) forward the gadget port
-        print(f"[lc-frida] forwarding :{GADGET_PORT} ...")
-        fwd = subprocess.Popen([*pmd3(), "usbmux", "forward", str(GADGET_PORT), str(GADGET_PORT), "--serial", udid],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    await attach_at_birth(g, launch)
 
+    stop = asyncio.Event()
+    service = asyncio.create_task(service_loop(g, stop))
+
+    print(f"[lc-frida] forwarding :{GADGET_PORT} ...")
+    fwd = subprocess.Popen([*pmd3(), "usbmux", "forward", str(GADGET_PORT), str(GADGET_PORT), "--serial", udid],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
         if args.no_frida:
             print("[lc-frida] handler attached; --no-frida set. Ctrl-C to stop.")
-            hthread.join()
+            await service
             return
-
-        # 4) frida
-        time.sleep(1.5)  # let the gadget finish load-time blessing
+        await asyncio.sleep(1.5)  # let the gadget finish load-time blessing
         fcmd = [frida_bin(), "-H", args.host, "-n", "Gadget"]
         for script in args.load:
             fcmd += ["-l", script]
@@ -314,9 +329,13 @@ def main():
         if args.output:
             fcmd += ["-o", args.output]
         print("[lc-frida] connecting:", " ".join(fcmd))
-        subprocess.run(fcmd)
+        proc = await asyncio.create_subprocess_exec(*fcmd)
+        await proc.wait()
     finally:
-        cleanup()
+        # Kill the guest so nothing lingers — otherwise the next launch comes up black.
+        await kill_guest(g, service, stop)
+        if fwd.poll() is None:
+            fwd.terminate()
 
 
 if __name__ == "__main__":
