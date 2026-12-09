@@ -11,6 +11,28 @@ frida-gum's page-plan protocol over `debugserver`.
 > so the in-app toggle alone cannot work — see `PLAN.md`. This runbook is the
 > proven, working path.
 
+## One-command launch (`lc-frida`)
+
+With the LiveContainer build that has the **`LC_LAUNCH_BUNDLE` env hook**, the whole
+flow below is a single command — no manual tapping, no manual attach:
+
+```bash
+docs/native-frida/lc-frida com.kohls.mcommerce.iphone.app          # REPL
+docs/native-frida/lc-frida com.kohls.mcommerce.iphone.app -l hook.js
+```
+
+It reads the current RSD tunnel, starts the page-plan handler (attach-at-birth),
+`dvt launch`es LiveContainer with `--env LC_LAUNCH_BUNDLE=<app> LC_LAUNCH_MULTITASK=1`
+(LC then launches the guest straight into a `LiveProcess` extension), forwards
+`27042`, and drops you into frida. Ctrl-C tears it all down. Still requires a
+running `sudo pymobiledevice3 remote tunneld`. The manual steps below are the
+fallback / explanation of what the tool does.
+
+> How the env hook works: on startup LiveContainer reads `LC_LAUNCH_BUNDLE`
+> (optional `LC_LAUNCH_CONTAINER`, `LC_LAUNCH_MULTITASK`) and synthesizes its own
+> `livecontainer://livecontainer-launch?bundle-name=…&multitask=1` deep link. The
+> guest no longer needs its multitask toggle pre-set — `multitask=1` forces it.
+
 ## Requirements
 
 - Device: iOS 26.x, developer-trusted, reachable over USB (or Wi-Fi).
