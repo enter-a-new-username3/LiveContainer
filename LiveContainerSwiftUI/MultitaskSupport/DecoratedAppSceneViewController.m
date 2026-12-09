@@ -330,29 +330,35 @@
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
+
+    MultitaskDockManager *dock = [MultitaskDockManager shared];
+    [dock removeRunningApp:self.dataUUID];
+
     if(isManual || skipTerminationScreen) {
-        
-        MultitaskDockManager *dock = [MultitaskDockManager shared];
-        [dock removeRunningApp:self.dataUUID];
-        
         self.view.layer.masksToBounds = NO;
         [UIView transitionWithView:self.view duration:0.4 options:UIViewAnimationOptionTransitionCurlUp animations:^{
             self.view.hidden = YES;
         } completion:^(BOOL b){
             [self.view removeFromSuperview];
         }];
-        
+
         if(skipTerminationScreen) {
             [MultitaskRelaunchManager scheduleRelaunchIfNeededWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID isManualTermination:isManual];
         }
     } else {
+        // The guest exited on its own (crash, or killed by an external debugger).
+        // Hide the now-dead guest scene (it renders black) and show the terminated
+        // notice on top of an opaque background, so LC is never left showing a black
+        // window — which would also get snapshotted and restored black on relaunch.
+        self.appSceneVC.view.hidden = YES;
+        self.view.backgroundColor = UIColor.secondarySystemBackgroundColor;
         UILabel *label = [[UILabel alloc] initWithFrame:self.view.bounds];
         label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         label.lineBreakMode = NSLineBreakByWordWrapping;
         label.numberOfLines = 0;
         label.text = NSLocalizedString(@"lc.multitaskAppWindow.appTerminated", @"");
         label.textAlignment = NSTextAlignmentCenter;
-        [self.view insertSubview:label atIndex:0];
+        [self.view addSubview:label];
     }
 }
 

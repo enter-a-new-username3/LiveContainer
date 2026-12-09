@@ -413,7 +413,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     // fullscreen on launch unless LC_LAUNCH_MAXIMIZED=0 (one-shot; see DecoratedAppSceneViewController)
                     let maximize = ProcessInfo.processInfo.environment["LC_LAUNCH_MAXIMIZED"] ?? "1"
                     if maximize == "1" || maximize.lowercased() == "true" {
-                        UserDefaults.lcUserDefaults().set(true, forKey: "LCLaunchMultitaskMaximizedOnce")
+                        // same suite DecoratedAppSceneViewController reads (lcUserDefaults == standard in the main app)
+                        UserDefaults.standard.set(true, forKey: "LCLaunchMultitaskMaximizedOnce")
                     }
                     var comps = URLComponents()
                     comps.scheme = "livecontainer"
