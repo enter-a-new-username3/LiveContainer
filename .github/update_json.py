@@ -19,6 +19,11 @@ def fetch_latest_release(repo_url, is_nightly: bool):
     headers = {
         "Accept": "application/vnd.github+json",
     }
+    # Authenticate to use the 5000/hr limit instead of 60/hr (unauthenticated),
+    # which GITHUB_TOKEN provides for free inside Actions.
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         response = requests.get(api_url, headers=headers)
         response.raise_for_status()
