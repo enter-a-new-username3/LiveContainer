@@ -27,7 +27,7 @@ lc-frida -f <guest> -l hook.js            # load a script (-l repeatable)
 lc-frida -f <guest> -l a.js -l b.js -q    # multiple scripts, quiet mode
 lc-frida -f <guest> -D <udid>             # pick device (also -U, -H, -o like frida)
 lc-frida <guest>                          # positional alias for -f
-lc-frida -f <guest> --fullscreen          # maximized (buggy: renders black at launch)
+lc-frida -f <guest> --fullscreen          # launch maximized (fullscreen)
 lc-frida -f <guest> --no-frida            # launch + attach only
 ```
 

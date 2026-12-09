@@ -270,7 +270,7 @@ def main():
     ap.add_argument("--container", help="container-folder-name")
     ap.add_argument("--lc-bundle", help="LiveContainer bundle id (default: autodetect)")
     ap.add_argument("--fullscreen", "--maximized", action="store_true",
-                    help="launch the guest maximized (note: LC maximize-at-launch currently renders black)")
+                    help="launch the guest maximized (fullscreen)")
     ap.add_argument("--no-frida", action="store_true", help="launch + attach only, don't start frida")
     args = ap.parse_args()
 

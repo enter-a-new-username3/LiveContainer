@@ -19,7 +19,7 @@ flow below is a single command — no manual tapping, no manual attach:
 ```bash
 tools/lc-frida com.kohls.mcommerce.iphone.app          # REPL (floating window)
 tools/lc-frida com.kohls.mcommerce.iphone.app -l hook.js
-tools/lc-frida com.kohls.mcommerce.iphone.app --fullscreen  # maximized (buggy at launch)
+tools/lc-frida com.kohls.mcommerce.iphone.app --fullscreen  # launch maximized
 ```
 
 `tools/lc-frida` is a self-contained single file (`pip install pymobiledevice3

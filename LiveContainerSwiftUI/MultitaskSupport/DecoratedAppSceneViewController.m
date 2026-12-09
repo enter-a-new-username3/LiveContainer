@@ -15,6 +15,7 @@
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
 @property(nonatomic) bool isAppTerminationRequested;
+@property(nonatomic) bool maximizeOnLaunch;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -26,11 +27,15 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    // "...Once" is a one-shot set by the LC_LAUNCH_MAXIMIZED env hook (lc-frida),
-    // consumed here so it doesn't change the user's normal launch preference.
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"]
-                || [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximizedOnce"];
+    // Launch windowed, then maximize AFTER the guest scene has initialized —
+    // creating the window already-maximized renders the scene black. The actual
+    // maximize happens in appSceneVC:didInitializeWithError:. "...Once" is a
+    // one-shot set by the LC_LAUNCH_MAXIMIZED env hook (lc-frida), consumed here
+    // so it doesn't change the user's normal launch preference.
+    _maximizeOnLaunch = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"]
+                     || [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximizedOnce"];
     [NSUserDefaults.lcUserDefaults removeObjectForKey:@"LCLaunchMultitaskMaximizedOnce"];
+    _isMaximized = NO;
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
@@ -377,6 +382,10 @@
             [self updateOriginalFrame];
             if (self.pidAvailableHandler) {
                 self.pidAvailableHandler(@(self.pid), nil);
+            }
+            if (self.maximizeOnLaunch) {
+                self.maximizeOnLaunch = NO;
+                [self maximizeWindow];
             }
         }
     });
