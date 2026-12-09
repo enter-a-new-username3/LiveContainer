@@ -513,8 +513,21 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     } else {
         newHomePath = [NSString stringWithFormat:@"%@/Data/Application/%@", docPath, dataUUID];
     }
-    
-    
+
+    // Reset app data on every launch: wipe the data container for a fresh start,
+    // preserving only LC's container metadata. Never touches SideStore or external storage.
+    if(!isSideStore && !bookmarkURL && [guestAppInfo[@"resetDataOnLaunch"] boolValue]) {
+        for(NSString* item in [fm contentsOfDirectoryAtPath:newHomePath error:nil]) {
+            if([item isEqualToString:@"LCContainerInfo.plist"]) continue;
+            [fm removeItemAtPath:[newHomePath stringByAppendingPathComponent:item] error:nil];
+        }
+        for(NSString* d in @[@"Documents", @"Library", @"Library/Caches", @"Library/Preferences", @"SystemData"]) {
+            [fm createDirectoryAtPath:[newHomePath stringByAppendingPathComponent:d] withIntermediateDirectories:YES attributes:nil error:nil];
+        }
+        NSLog(@"[LC] resetDataOnLaunch: wiped data container %@", newHomePath);
+    }
+
+
     NSString *newTmpPath = [newHomePath stringByAppendingPathComponent:@"tmp"];
     remove(newTmpPath.UTF8String);
     symlink(getenv("TMPDIR"), newTmpPath.UTF8String);

@@ -79,6 +79,11 @@ class LCAppModel: ObservableObject, Hashable {
         }
     }
     @Published var uiTweakLoaderInjectFailed : Bool
+    @Published var uiResetDataOnLaunch : Bool {
+        didSet {
+            appInfo.resetDataOnLaunch = uiResetDataOnLaunch
+        }
+    }
     @Published var uiDontInjectTweakLoader : Bool {
         didSet {
             appInfo.dontInjectTweakLoader = uiDontInjectTweakLoader
@@ -196,6 +201,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.uiFixBackgroundTaskIdentifiers = appInfo.fixBackgroundTaskIdentifiers
         self.uiHideLiveContainer = appInfo.hideLiveContainer
         self.uiDontInjectTweakLoader = appInfo.dontInjectTweakLoader
+        self.uiResetDataOnLaunch = appInfo.resetDataOnLaunch
         self.uiTweakLoaderInjectFailed = appInfo.info()["LCTweakLoaderCantInject"] as? Bool ?? false
         self.uiDontLoadTweakLoader = appInfo.dontLoadTweakLoader
         self.uiDontSign = appInfo.dontSign

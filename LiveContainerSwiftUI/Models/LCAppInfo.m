@@ -577,10 +577,18 @@
     if([_info[@"dontInjectTweakLoader"] boolValue] == dontInjectTweakLoader) {
         return;
     }
-    
+
     _info[@"dontInjectTweakLoader"] = [NSNumber numberWithBool:dontInjectTweakLoader];
     // we have to update patch to achieve this
     _info[@"LCPatchRevision"] = @(-1);
+    [self save];
+}
+
+- (bool)resetDataOnLaunch {
+    return [_info[@"resetDataOnLaunch"] boolValue];
+}
+- (void)setResetDataOnLaunch:(bool)resetDataOnLaunch {
+    _info[@"resetDataOnLaunch"] = [NSNumber numberWithBool:resetDataOnLaunch];
     [self save];
 }
 

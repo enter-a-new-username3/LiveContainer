@@ -137,9 +137,15 @@ struct LCAppSettingsView: View {
                         }
                     }
                 }
-                
+                Toggle(isOn: $model.uiResetDataOnLaunch) {
+                    Text("Reset app data on every launch".loc)
+                }
             } header: {
                 Text("lc.common.container".loc)
+            } footer: {
+                if model.uiResetDataOnLaunch {
+                    Text("Each launch starts with a fresh, empty data container. Useful for repeatable reverse engineering.".loc)
+                }
             }
             
             
