@@ -24,9 +24,10 @@ docs/native-frida/lc-frida com.kohls.mcommerce.iphone.app -l hook.js
 It reads the current RSD tunnel, starts the page-plan handler (attach-at-birth),
 `dvt launch`es LiveContainer with `--env LC_LAUNCH_BUNDLE=<app> LC_LAUNCH_MULTITASK=1`
 (LC then launches the guest straight into a `LiveProcess` extension), forwards
-`27042`, and drops you into frida. Ctrl-C tears it all down. Still requires a
-running `sudo pymobiledevice3 remote tunneld`. The manual steps below are the
-fallback / explanation of what the tool does.
+`27042`, and drops you into frida. Ctrl-C tears it all down. It **auto-starts
+`remote tunneld`** if it isn't running (prompts for sudo once, then leaves the
+daemon up for next time). The manual steps below are the fallback / explanation of
+what the tool does.
 
 > How the env hook works: on startup LiveContainer reads `LC_LAUNCH_BUNDLE`
 > (optional `LC_LAUNCH_CONTAINER`, `LC_LAUNCH_MULTITASK`) and synthesizes its own

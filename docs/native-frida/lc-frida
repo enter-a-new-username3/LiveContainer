@@ -3,13 +3,13 @@
 lc-frida — launch a LiveContainer guest with working Frida (iOS 26 / TXM) and
 attach, in one command.
 
-It: reads the current RSD tunnel, starts the page-plan handler (attach-at-birth),
-env-launches the guest into multitask via LiveContainer, forwards the gadget port,
-and drops you into the frida REPL (or runs your script).
+It: starts `remote tunneld` if it isn't already running (sudo), reads the current
+RSD tunnel, starts the page-plan handler (attach-at-birth), env-launches the guest
+into multitask via LiveContainer, forwards the gadget port, and drops you into the
+frida REPL (or runs your script).
 
 Requires the LiveContainer build with the LC_LAUNCH_BUNDLE env hook (see
-docs/native-frida/RE-RUNBOOK.md and PLAN.md) and a running `pymobiledevice3
-remote tunneld`.
+docs/native-frida/RE-RUNBOOK.md and PLAN.md).
 
 Examples:
   lc-frida com.kohls.mcommerce.iphone.app
@@ -34,12 +34,44 @@ def pmd3(*args):
     return [PMD3_PY, "-m", "pymobiledevice3", *args]
 
 
+def tunneld_reachable(udid=None):
+    try:
+        data = json.load(urllib.request.urlopen(TUNNELD_URL, timeout=3))
+    except Exception:
+        return False
+    if not data:
+        return False
+    if udid and (udid not in data or not data[udid]):
+        return False
+    return True
+
+
+def ensure_tunneld(udid):
+    """Start `pymobiledevice3 remote tunneld` (needs root) if it isn't already up."""
+    if tunneld_reachable(udid):
+        return
+    print("[lc-frida] tunneld not running — starting it (needs sudo)...")
+    # Prime sudo on the terminal so the detached daemon doesn't need to prompt.
+    if subprocess.run(["sudo", "-v"]).returncode != 0:
+        sys.exit("[lc-frida] sudo authentication failed; cannot start tunneld")
+    log = open("/tmp/lc-frida-tunneld.log", "ab")
+    subprocess.Popen(["sudo", PMD3_PY, "-m", "pymobiledevice3", "remote", "tunneld"],
+                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                     start_new_session=True)
+    deadline = time.time() + 45
+    while time.time() < deadline:
+        time.sleep(2)
+        if tunneld_reachable(udid):
+            print("[lc-frida] tunneld up (left running; log: /tmp/lc-frida-tunneld.log)")
+            return
+    sys.exit("[lc-frida] tunneld did not come up in time; see /tmp/lc-frida-tunneld.log")
+
+
 def get_tunnel(udid):
     try:
         data = json.load(urllib.request.urlopen(TUNNELD_URL, timeout=5))
     except Exception as e:
-        sys.exit(f"[lc-frida] cannot reach tunneld at {TUNNELD_URL}: {e}\n"
-                 f"           start it with: sudo {PMD3_PY} -m pymobiledevice3 remote tunneld")
+        sys.exit(f"[lc-frida] cannot reach tunneld at {TUNNELD_URL}: {e}")
     if not data:
         sys.exit("[lc-frida] tunneld lists no devices — is the device connected/paired?")
     udid = udid or next(iter(data))
@@ -74,6 +106,7 @@ def main():
     ap.add_argument("--no-frida", action="store_true", help="launch + attach handler only, don't start frida")
     args = ap.parse_args()
 
+    ensure_tunneld(args.udid)
     udid, rsd_addr, rsd_port = get_tunnel(args.udid)
     print(f"[lc-frida] device {udid}  rsd {rsd_addr} {rsd_port}")
     lc_bundle = args.lc_bundle or find_lc_bundle(rsd_addr, rsd_port)
