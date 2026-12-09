@@ -591,6 +591,13 @@
     _info[@"resetDataOnLaunch"] = [NSNumber numberWithBool:resetDataOnLaunch];
     [self save];
 }
+- (bool)enableFridaDebugger {
+    return [_info[@"enableFridaDebugger"] boolValue];
+}
+- (void)setEnableFridaDebugger:(bool)enableFridaDebugger {
+    _info[@"enableFridaDebugger"] = [NSNumber numberWithBool:enableFridaDebugger];
+    [self save];
+}
 
 - (bool)dontLoadTweakLoader {
     if(_info[@"dontLoadTweakLoader"] != nil) {

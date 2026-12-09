@@ -84,6 +84,11 @@ class LCAppModel: ObservableObject, Hashable {
             appInfo.resetDataOnLaunch = uiResetDataOnLaunch
         }
     }
+    @Published var uiEnableFridaDebugger : Bool {
+        didSet {
+            appInfo.enableFridaDebugger = uiEnableFridaDebugger
+        }
+    }
     @Published var uiDontInjectTweakLoader : Bool {
         didSet {
             appInfo.dontInjectTweakLoader = uiDontInjectTweakLoader
@@ -202,6 +207,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.uiHideLiveContainer = appInfo.hideLiveContainer
         self.uiDontInjectTweakLoader = appInfo.dontInjectTweakLoader
         self.uiResetDataOnLaunch = appInfo.resetDataOnLaunch
+        self.uiEnableFridaDebugger = appInfo.enableFridaDebugger
         self.uiTweakLoaderInjectFailed = appInfo.info()["LCTweakLoaderCantInject"] as? Bool ?? false
         self.uiDontLoadTweakLoader = appInfo.dontLoadTweakLoader
         self.uiDontSign = appInfo.dontSign
