@@ -376,6 +376,10 @@ void DyldHooksInit(bool hideLiveContainer, bool hookDlopen, uint32_t spoofSDKVer
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, _dyld_get_image_vmaddr_slide, hook_dyld_get_image_vmaddr_slide, nil);
         litehook_rebind_symbol(LITEHOOK_REBIND_GLOBAL, _dyld_get_image_name, hook_dyld_get_image_name, nil);
         _dyld_register_func_for_add_image((void (*)(const struct mach_header *, intptr_t))hideLiveContainerImageCallback);
+        // Hide the environment markers anti-tamper SDKs probe for (jailbreak paths,
+        // DYLD_INSERT_LIBRARIES, P_TRACED, exception ports, …). Natively, so the
+        // guest no longer needs a Frida gadget just to pass these checks.
+        AntiDetectInit();
     }
     
     appExecutableFileTypeOverwritten = !hideLiveContainer;
