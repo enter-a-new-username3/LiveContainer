@@ -293,6 +293,26 @@ def main():
         pass
 
 
+async def _wait_forward_ready(host, timeout=10.0):
+    """Wait until the local forwarded gadget port accepts a connection."""
+    h, _, p = host.rpartition(":")
+    h = h or "127.0.0.1"
+    port = int(p) if p.isdigit() else GADGET_PORT
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            _, w = await asyncio.open_connection(h, port)
+            w.close()
+            try:
+                await w.wait_closed()
+            except Exception:
+                pass
+            return True
+        except OSError:
+            await asyncio.sleep(0.3)
+    return False
+
+
 async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
     print("[lc-frida] starting page-plan handler...")
     g = await connect_handler(rsd_addr, rsd_port)
@@ -331,7 +351,11 @@ async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
             print("[lc-frida] handler attached; --no-frida set. Ctrl-C to stop.")
             await service
             return
-        await asyncio.sleep(1.5)  # let the gadget finish load-time blessing
+        # The gadget's listen socket (on_load: resume) and the usbmux forward both
+        # come up a moment after launch. Wait for the forward to bind, then connect
+        # frida with a few retries: if the gadget isn't answering yet, frida exits
+        # non-zero within a second or two — retry instead of tearing the guest down.
+        await _wait_forward_ready(args.host)
         fcmd = [frida_bin(), "-H", args.host, "-n", "Gadget"]
         for script in args.load:
             fcmd += ["-l", script]
@@ -339,9 +363,20 @@ async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
             fcmd.append("-q")
         if args.output:
             fcmd += ["-o", args.output]
-        print("[lc-frida] connecting:", " ".join(fcmd))
-        proc = await asyncio.create_subprocess_exec(*fcmd)
-        await proc.wait()
+        attempt = 0
+        while True:
+            attempt += 1
+            print("[lc-frida] connecting:", " ".join(fcmd))
+            started = time.monotonic()
+            proc = await asyncio.create_subprocess_exec(*fcmd)
+            rc = await proc.wait()
+            # A clean session (REPL quit, script finished, Ctrl-C) survives past the
+            # startup window; a fast non-zero exit means the gadget wasn't ready.
+            if rc == 0 or time.monotonic() - started > 8 or attempt >= 4:
+                break
+            print(f"[lc-frida] frida exited rc={rc} after {time.monotonic()-started:.1f}s "
+                  f"(gadget not ready yet); retrying {attempt}/3")
+            await asyncio.sleep(2)
     finally:
         # Kill the guest so nothing lingers — otherwise the next launch comes up black.
         await kill_guest(g, service, stop)
