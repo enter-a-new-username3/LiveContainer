@@ -16,6 +16,8 @@
 @import Foundation;
 @import MachO;
 
+void AntiDetectInit(void); // defined in AntiDetect.m
+
 typedef uint32_t dyld_platform_t;
 
 typedef struct {
