@@ -10,7 +10,12 @@
 #import "utils.h"
 #import <dlfcn.h>
 #import <signal.h>
-#import <mach/mach_vm.h>
+#import <mach/mach.h>
+
+// mach_vm_write exists in libsystem_kernel on iOS but its <mach/mach_vm.h>
+// header is gated out of the iOS SDK, so declare it. For the protects we reuse
+// LC's builtin_vm_protect svc trap (from utils.h), which already takes a task.
+extern kern_return_t mach_vm_write(vm_map_t target, mach_vm_address_t address, vm_offset_t data, mach_msg_type_number_t dataCnt);
 
 @interface LCLivePlugIn ()
 
@@ -153,11 +158,12 @@ static NSError *LCProcessError(NSString *description) {
                     uint32_t patch[2] = {0xD2800540 /* mov x0, #42 */, 0xD65F03C0 /* ret */};
                     kern_return_t krProtect = KERN_FAILURE, krWrite = KERN_FAILURE, krExec = KERN_FAILURE;
                     if (valid) {
-                        krProtect = mach_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
-                                                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-                        krWrite = mach_vm_write(guestTask, (mach_vm_address_t)addr, (vm_offset_t)patch, sizeof(patch));
-                        krExec = mach_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
-                                                 VM_PROT_READ | VM_PROT_EXECUTE);
+                        krProtect = builtin_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
+                                                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+                        krWrite = mach_vm_write(guestTask, (mach_vm_address_t)addr, (vm_offset_t)patch,
+                                                (mach_msg_type_number_t)sizeof(patch));
+                        krExec = builtin_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
+                                                    VM_PROT_READ | VM_PROT_EXECUTE);
                     }
                     if (MACH_PORT_VALID(guestTask)) mach_port_deallocate(mach_task_self(), guestTask);
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
