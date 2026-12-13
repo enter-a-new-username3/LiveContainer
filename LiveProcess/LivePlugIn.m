@@ -9,6 +9,27 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
+#import <libkern/OSCacheControl.h>
+
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+#ifndef CS_OPS_STATUS
+#define CS_OPS_STATUS 0
+#endif
+#ifndef CS_DEBUGGED
+#define CS_DEBUGGED 0x10000000
+#endif
+
+// Route-B blessing probe target. Compiles to exactly 8 bytes (mov w0,#0; ret),
+// so the host can overwrite it with (mov x0,#42; ret) without spilling into the
+// next function. Called through a volatile pointer so it can't be inlined or
+// constant-folded, and kept via "used".
+__attribute__((noinline, used))
+static int fridaProbeTarget(void) {
+    asm volatile("" ::: "memory");
+    return 0;
+}
+static int (* volatile fridaProbeCall)(void) = fridaProbeTarget;
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
@@ -40,6 +61,49 @@ static xpc_connection_t hostConnection;
         dispatch_semaphore_signal(delivered);
     });
     dispatch_semaphore_wait(delivered, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+}
+
++ (void)runFridaBlessProbe {
+    BOOL enabled = getenv("LC_FRIDA_PROBE") != NULL;
+    if (!enabled) {
+        NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+        enabled = [d boolForKey:@"LCFridaProbe"];
+    }
+    if (!enabled || !hostConnection) return;
+
+    int csflags = 0;
+    csops(getpid(), CS_OPS_STATUS, &csflags, sizeof(csflags));
+    BOOL csDebugged = (csflags & CS_DEBUGGED) != 0;
+
+    int pre = fridaProbeCall(); // expect 0
+
+    xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(msg, "cmd", LCLivePlugInCommandBlessProbe);
+    xpc_dictionary_set_mach_send(msg, "task", mach_task_self());
+    xpc_dictionary_set_uint64(msg, "addr", (uint64_t)(uintptr_t)fridaProbeTarget);
+
+    __block int64_t valid = -1, krP = -1, krW = -1, krE = -1;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    xpc_connection_send_message_with_reply(hostConnection, msg, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
+        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
+            valid = xpc_dictionary_get_int64(reply, "valid");
+            krP = xpc_dictionary_get_int64(reply, "kr_protect");
+            krW = xpc_dictionary_get_int64(reply, "kr_write");
+            krE = xpc_dictionary_get_int64(reply, "kr_exec");
+        }
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+
+    // Make sure we fetch the freshly-written bytes, not a stale I-cache line.
+    sys_icache_invalidate((void *)(uintptr_t)fridaProbeTarget, 8);
+
+    NSLog(@"[FridaProbe][guest] csDebugged=%d valid=%lld kr_protect=%lld kr_write=%lld kr_exec=%lld pre=%d target=%p — about to call patched fn",
+          csDebugged, valid, krP, krW, krE, pre, fridaProbeTarget);
+
+    int post = fridaProbeCall(); // 42 if TXM blessed the cross-process write; CODESIGNING crash if the page landed unblessed
+
+    NSLog(@"[FridaProbe][guest] RESULT post=%d (42=blessed OK, 0=patch not visible, crash-before-this-line=write landed but page not blessed)", post);
 }
 
 + (NSString*)retrieveLaunchConfiguration {
@@ -164,6 +228,8 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     }
 
     NSDictionary *appInfo = LivePlugInHandler.retrievedAppInfo;
+
+    [LivePlugInHandler runFridaBlessProbe];
 
     configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);
     

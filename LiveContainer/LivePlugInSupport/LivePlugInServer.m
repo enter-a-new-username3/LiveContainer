@@ -10,6 +10,7 @@
 #import "utils.h"
 #import <dlfcn.h>
 #import <signal.h>
+#import <mach/mach_vm.h>
 
 @interface LCLivePlugIn ()
 
@@ -76,6 +77,13 @@ static NSError *LCProcessError(NSString *description) {
             return;
         }
 
+        // Route-B probe gate: the LiveProcess extension doesn't inherit our env,
+        // so relay LC_FRIDA_PROBE (set on the host by lc-frida) into an app-group
+        // default the guest can read. See LivePlugIn.m runFridaBlessProbe.
+        if (getenv("LC_FRIDA_PROBE")) {
+            [[[NSUserDefaults alloc] initWithSuiteName:appGroup] setBool:YES forKey:@"LCFridaProbe"];
+        }
+
         // LC1 and LC2 can both host processes in the same app group.
         NSString *serviceName = LCLivePlugInServiceName(appGroup, getpid());
         mach_port_t service = MACH_PORT_NULL;
@@ -135,6 +143,33 @@ static NSError *LCProcessError(NSString *description) {
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
                     if (reply) xpc_connection_send_message(peer, reply);
                     [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
+                } else if (command == LCLivePlugInCommandBlessProbe) {
+                    // Route-B probe: patch a probe function inside the guest's
+                    // task cross-process (mov x0,#42; ret) and report whether
+                    // TXM blesses the write without the guest being CS_DEBUGGED.
+                    mach_port_t guestTask = xpc_dictionary_copy_mach_send(event, "task");
+                    uint64_t addr = xpc_dictionary_get_uint64(event, "addr");
+                    BOOL valid = MACH_PORT_VALID(guestTask) && addr;
+                    uint32_t patch[2] = {0xD2800540 /* mov x0, #42 */, 0xD65F03C0 /* ret */};
+                    kern_return_t krProtect = KERN_FAILURE, krWrite = KERN_FAILURE, krExec = KERN_FAILURE;
+                    if (valid) {
+                        krProtect = mach_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
+                                                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+                        krWrite = mach_vm_write(guestTask, (mach_vm_address_t)addr, (vm_offset_t)patch, sizeof(patch));
+                        krExec = mach_vm_protect(guestTask, (mach_vm_address_t)addr, sizeof(patch), FALSE,
+                                                 VM_PROT_READ | VM_PROT_EXECUTE);
+                    }
+                    if (MACH_PORT_VALID(guestTask)) mach_port_deallocate(mach_task_self(), guestTask);
+                    xpc_object_t reply = xpc_dictionary_create_reply(event);
+                    if (reply) {
+                        xpc_dictionary_set_int64(reply, "valid", valid);
+                        xpc_dictionary_set_int64(reply, "kr_protect", krProtect);
+                        xpc_dictionary_set_int64(reply, "kr_write", krWrite);
+                        xpc_dictionary_set_int64(reply, "kr_exec", krExec);
+                        xpc_connection_send_message(peer, reply);
+                    }
+                    NSLog(@"[FridaProbe][host] valid=%d addr=0x%llx kr_protect=%d kr_write=%d kr_exec=%d",
+                          valid, addr, krProtect, krWrite, krExec);
                 } else {
                     xpc_connection_cancel(peer);
                 }

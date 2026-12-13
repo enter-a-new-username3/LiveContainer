@@ -15,6 +15,10 @@ extern int xpc_pipe_routine(xpc_object_t pipe, xpc_object_t message, xpc_object_
 extern int xpc_pipe_receive(mach_port_t port, xpc_object_t _Nullable __strong * _Nonnull message, uint64_t flags);
 extern int xpc_pipe_routine_reply(xpc_object_t reply);
 extern void xpc_dictionary_get_audit_token(xpc_object_t dictionary, audit_token_t *token);
+// Transfer a mach send right across an XPC message (used to hand the guest's
+// task port to the host for the Route-B blessing probe).
+extern void xpc_dictionary_set_mach_send(xpc_object_t dictionary, const char *key, mach_port_t send);
+extern mach_port_t xpc_dictionary_copy_mach_send(xpc_object_t dictionary, const char *key);
 // The SDK marks this libxpc entry point unavailable on iOS.
 extern pid_t LCXPCConnectionGetPID(xpc_connection_t connection) __asm("_xpc_connection_get_pid");
 extern void xpc_connection_kill(xpc_connection_t connection, int signal);

@@ -281,6 +281,10 @@ def main():
     ap.add_argument("--windowed", "--no-fullscreen", dest="fullscreen", action="store_false",
                     help="launch the guest in a floating window instead of fullscreen")
     ap.add_argument("--no-frida", action="store_true", help="launch + attach only, don't start frida")
+    ap.add_argument("--probe", action="store_true",
+                    help="Route-B blessing probe: pure env-launch (sets LC_FRIDA_PROBE=1), "
+                         "NO debugger attach and NO frida, so the guest runs un-CS_DEBUGGED. "
+                         "Read the [FridaProbe] lines via device syslog.")
     args = ap.parse_args()
 
     guest = args.file or args.target
@@ -293,6 +297,10 @@ def main():
     print(f"[lc-frida] device {udid}  rsd {rsd_addr} {rsd_port}")
     lc_bundle = args.lc_bundle or find_lc_bundle(rsd_addr, rsd_port)
     print(f"[lc-frida] LiveContainer: {lc_bundle}")
+
+    if args.probe:
+        run_probe(args, rsd_addr, rsd_port, lc_bundle)
+        return
 
     try:
         asyncio.run(run_session(args, udid, rsd_addr, rsd_port, lc_bundle))
@@ -338,6 +346,32 @@ async def _wait_blessing_quiet(state, floor=6.0, quiet=1.5, cap=25.0):
         if now - start >= cap:
             return
         await asyncio.sleep(0.2)
+
+
+def run_probe(args, rsd_addr, rsd_port, lc_bundle):
+    # Route-B blessing probe. Just launch the guest with LC_FRIDA_PROBE=1 and no
+    # debugger whatsoever, so it runs un-CS_DEBUGGED. The guest's runFridaBlessProbe
+    # asks the LC host to patch a probe function cross-process via mach_vm_write;
+    # we read the verdict from the device log, never from here.
+    for proc in ("LiveProcess", "LiveContainer"):
+        subprocess.run([*pmd3(), "developer", "dvt", "pkill", proc, "--rsd", rsd_addr, str(rsd_port)],
+                       capture_output=True)
+    time.sleep(1.5)
+    print(f"[lc-frida] PROBE: launching guest {args.guest} with LC_FRIDA_PROBE=1 (no debugger) ...")
+    launch_env = [f"LC_LAUNCH_BUNDLE={args.guest}", "LC_LAUNCH_MULTITASK=1",
+                  f"LC_LAUNCH_MAXIMIZED={'1' if args.fullscreen else '0'}", "LC_FRIDA_PROBE=1"]
+    if args.container:
+        launch_env.append(f"LC_LAUNCH_CONTAINER={args.container}")
+    cmd = [*pmd3(), "developer", "dvt", "launch", "--rsd", rsd_addr, str(rsd_port)]
+    for e in launch_env:
+        cmd += ["--env", e]
+    cmd.append(lc_bundle)
+    if subprocess.run(cmd).returncode != 0:
+        die("dvt launch failed")
+    print("[lc-frida] PROBE launched. Read the verdict in the device log, e.g.:")
+    print(f"    {' '.join(pmd3())} syslog live --rsd {rsd_addr} {rsd_port} | grep FridaProbe")
+    print("  42 = TXM blessed the cross-process write (Route B works!).")
+    print("  guest crash (CODESIGNING 'Invalid Page') = not blessed without CS_DEBUGGED.")
 
 
 async def run_session(args, udid, rsd_addr, rsd_port, lc_bundle):
