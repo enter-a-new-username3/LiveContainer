@@ -13,6 +13,7 @@
 #import "LCSharedUtils.h"
 #import "utils.h"
 #import "UIKitPrivate+MultitaskSupport.h"
+#import "../../LiveContainer/LivePlugInSupport/FridaProbe.h"
 
 @interface AppSceneViewController()
 @property int resizeDebounceToken;
@@ -45,7 +46,11 @@
     dispatch_once(&onceToken, ^{
         UIKitFixesInit();
     });
-    
+
+    // Route-B blessing probe: stand up the host listener before spawning the
+    // guest, so the guest can hand us its task port (no-op unless enabled).
+    LCFridaProbeHostStart();
+
     // init extension
     NSError* error = nil;
     _extension = [NSExtension extensionWithIdentifier:LCUtils.liveProcessBundleIdentifier error:&error];
