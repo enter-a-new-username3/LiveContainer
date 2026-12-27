@@ -145,9 +145,10 @@ static void guestProbe(void) {
     if (hostPID <= 0) { NSLog(@"[FridaProbe][guest] could not resolve host pid"); return; }
     NSString *name = ProbeServiceName(group, hostPID);
 
-    // The host may register slightly after we boot; retry briefly.
+    // The host may register slightly after we boot; retry briefly (cap ~3s —
+    // we run before the guest app loads and must not trip the launch watchdog).
     mach_port_t port = MACH_PORT_NULL;
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < 30; i++) {
         if (bootstrap_look_up(bootstrap_port, name.UTF8String, &port) == KERN_SUCCESS && MACH_PORT_VALID(port)) break;
         usleep(100000); // 0.1s
     }
@@ -190,7 +191,7 @@ static void guestProbe(void) {
         }
         dispatch_semaphore_signal(done);
     });
-    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
 
     sys_icache_invalidate((void *)(uintptr_t)fridaProbeTarget, 8);
     NSLog(@"[FridaProbe][guest] csDebugged=%d valid=%lld kr_protect=%lld kr_write=%lld kr_exec=%lld pre=%d target=%p — calling patched fn",
@@ -202,8 +203,10 @@ static void guestProbe(void) {
 
 void LCFridaProbeGuestRun(void) {
     if (!ProbeEnabled()) return;
-    // Background queue so a blocking lookup / a blessing crash never stalls guest boot.
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
-        guestProbe();
-    }});
+    // Run SYNCHRONOUSLY, before LiveContainerMain loads the guest app. The guest
+    // app's own frameworks can fail to map and kill the process within ~20ms of
+    // boot; doing the probe async loses that race. Blocking here keeps the process
+    // alive for the probe, and the host listener is already up (started before the
+    // guest spawned), so the lookup resolves immediately — total well under 1s.
+    @autoreleasepool { guestProbe(); }
 }
